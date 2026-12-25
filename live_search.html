@@ -1,0 +1,2395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>User Directory: Live Search</title>
+  <meta name="description" content="Search a directory of users by name or email. Results update as you type.">
+
+  <!-- Inline icon, so the browser never requests a missing favicon.ico -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23ffdd33'/%3E%3Ccircle cx='14' cy='14' r='7' fill='none' stroke='%23000' stroke-width='3'/%3E%3Cpath d='M19 19l7 7' stroke='%23000' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+
+  <!-- Runs before the page paints, so a saved dark theme never flashes light -->
+  <script>
+    (function () {
+      let theme = null;
+      try {
+        theme = localStorage.getItem("directory-theme");
+      } catch (error) {
+        // Storage can be blocked by privacy settings. Use the system theme.
+      }
+      if (theme !== "light" && theme !== "dark") {
+        theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+
+  <style>
+    /* ---------- Design tokens ---------- */
+    :root {
+      color-scheme: light;
+      --page: #ffffff;
+      --card: #ffffff;
+      --card-edge: #cfcfcf;    /* outlines white cards on the white page */
+      --ink: #000000;
+      --ink-soft: #555555;
+      --rule: #dcdcdc;
+      --tab: #000000;          /* thumb tab */
+      --tab-ink: #ffdd33;
+      --mark: #ffdd33;         /* highlighter */
+      --mark-ink: #000000;
+      --field-border: #000000;
+      --focus: #0b3fd1;        /* ballpoint blue */
+      --skeleton: #ececec;
+
+      --font-display: "Bahnschrift", "DIN Alternate", "Avenir Next Condensed",
+                      "Roboto Condensed", "Arial Narrow", sans-serif;
+      --font-body: "Segoe UI", "Helvetica Neue", Roboto, Arial, sans-serif;
+      --tab-height: 46px;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --page: #111a30;         /* carbon paper blue */
+      --card: #1d2947;
+      --card-edge: transparent;
+      --ink: #f4f6fc;
+      --ink-soft: #b4bfda;
+      --rule: #35446b;
+      --tab: #ffdd33;
+      --tab-ink: #000000;
+      --field-border: #8b9ac2;
+      --focus: #9db8ff;
+      --skeleton: #2c3a5e;
+    }
+
+    /* ---------- Base ---------- */
+    *, *::before, *::after { box-sizing: border-box; }
+
+    /* Keeps "hidden" working on elements that also set display */
+    [hidden] { display: none !important; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--page);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 1rem;
+      line-height: 1.5;
+    }
+
+    button, input, select { font: inherit; color: inherit; }
+
+    :focus-visible {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: clamp(1.25rem, 4vw, 3rem) clamp(1rem, 4vw, 2.5rem) 2.5rem;
+    }
+
+    /* ---------- Header and search ---------- */
+    .title-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: clamp(1.25rem, 3vw, 2rem);
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: clamp(2.75rem, 9vw, 5.5rem);
+      font-stretch: 75%;
+      font-weight: 700;
+      line-height: 0.92;
+      letter-spacing: -0.02em;
+    }
+
+    .button {
+      min-height: 44px;
+      padding: 0.5rem 1rem;
+      border: 2px solid var(--field-border);
+      border-radius: 4px;
+      background: transparent;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .button:hover {
+      border-color: var(--ink);
+      background: var(--ink);
+      color: var(--page);
+    }
+
+    .button[aria-pressed="true"] {
+      background: var(--ink);
+      color: var(--page);
+    }
+
+    .key-hint {
+      display: none;
+      margin-left: 0.375rem;
+      font-family: inherit;
+      font-weight: 400;
+    }
+
+    .search-label {
+      display: block;
+      margin-bottom: 0.5rem;
+      font-weight: 600;
+    }
+
+    .search-field { position: relative; }
+
+    .search-input {
+      display: block;
+      width: 100%;
+      height: 68px;
+      padding: 0 4.5rem 0 1.25rem;
+      border: 2px solid var(--field-border);
+      border-radius: 4px;
+      background: var(--card);
+      font-size: clamp(1.125rem, 2.5vw, 1.5rem);
+      appearance: none;
+    }
+
+    .search-input::placeholder { color: var(--ink-soft); opacity: 1; }
+
+    /* The page has its own clear button that works in every browser */
+    .search-input::-webkit-search-cancel-button { display: none; }
+
+    .shortcut-hint,
+    .clear-button {
+      position: absolute;
+      top: 50%;
+      right: 12px;
+      width: 44px;
+      height: 44px;
+      transform: translateY(-50%);
+    }
+
+    .shortcut-hint {
+      display: none;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      right: 18px;
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+      color: var(--ink-soft);
+      font-family: inherit;
+      pointer-events: none;
+    }
+
+    /* Only show the keyboard hint on devices likely to have a keyboard */
+    @media (hover: hover) and (pointer: fine) {
+      .shortcut-hint { display: grid; }
+      .key-hint { display: inline; }
+    }
+
+    .clear-button {
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .clear-button:hover { background: var(--rule); }
+
+    /* ---------- Result count and sorting ---------- */
+    main { padding-top: 1rem; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem 1.5rem;
+      min-height: 44px;
+      margin-bottom: 1.5rem;
+    }
+
+    .result-count {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.375rem;
+      font-weight: 600;
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.625rem 1.25rem;
+    }
+
+    .sort-control {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+    }
+
+    .sort-control select {
+      min-height: 44px;
+      padding: 0 0.5rem;
+      border: 2px solid var(--field-border);
+      border-radius: 4px;
+      background: var(--card);
+      cursor: pointer;
+    }
+
+    /* ---------- Cards ---------- */
+    .user-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+      gap: 1rem;
+      align-items: start;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    /* A shadow instead of a border, so the outline takes up no space */
+    .card,
+    .message,
+    .saved-notice,
+    .map-section {
+      box-shadow: 0 0 0 1px var(--card-edge);
+    }
+
+    /* Square on the spine side, rounded on the thumb side, like a book page */
+    .card {
+      overflow: hidden;
+      border-radius: 2px 14px 14px 2px;
+      background: var(--card);
+    }
+
+    /* Cards are focused by arrow keys and by the map, never by Tab */
+    .card:focus {
+      outline: 3px solid var(--focus);
+      outline-offset: 3px;
+    }
+
+    .card-main {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-height: 176px;
+      padding: 1.25rem 3.75rem 1.125rem 1.25rem;
+    }
+
+    .card-name {
+      margin: 0 0 0.125rem;
+      font-family: var(--font-display);
+      font-size: 1.625rem;
+      font-stretch: 75%;
+      font-weight: 700;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+
+    .card-company {
+      margin: 0 0 1.25rem;
+      color: var(--ink-soft);
+    }
+
+    .card-email {
+      margin-top: auto;        /* sits at the bottom of the card */
+      color: inherit;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.2em;
+      overflow-wrap: anywhere;
+    }
+
+    .card-email:hover { text-decoration-thickness: 2px; }
+
+    mark {
+      border-radius: 2px;
+      background: var(--mark);
+      color: var(--mark-ink);
+    }
+
+    /* The thumb tab. --letter-position runs from 0 (A) to 1 (Z), so the tab
+       sits lower on the card the later its letter comes in the alphabet.
+       The last 48px are left free for the favorite button. */
+    .card-tab {
+      position: absolute;
+      top: calc(12px + var(--letter-position) * (100% - var(--tab-height) - 60px));
+      right: 0;
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: var(--tab-height);
+      padding-left: 5px;
+      border-radius: 23px 0 0 23px;
+      background: var(--tab);
+      color: var(--tab-ink);
+      font-family: var(--font-display);
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+
+    .card-details {
+      border-top: 1px solid var(--rule);
+    }
+
+    .card-details summary {
+      padding: 0.625rem 1.25rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .card-details summary:focus-visible { outline-offset: -4px; }
+
+    .card-details dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.375rem 1rem;
+      margin: 0;
+      padding: 0.25rem 1.25rem 1.25rem;
+    }
+
+    .card-details dt { color: var(--ink-soft); }
+
+    .card-details dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .favorite-button {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .favorite-button svg {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.75;
+      stroke-linejoin: round;
+    }
+
+    .favorite-button:hover svg { fill: var(--rule); }
+    .favorite-button:focus-visible { outline-offset: -4px; }
+
+    .favorite-button[aria-pressed="true"] svg {
+      fill: var(--tab);
+      stroke: var(--tab);
+    }
+
+    .card-footer { position: relative; }
+
+    .activity-button {
+      position: absolute;
+      top: 1px;
+      right: 0;
+      min-height: 44px;
+      padding: 0 1.25rem;
+      border: 0;
+      background: transparent;
+      font-weight: 600;
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.2em;
+      cursor: pointer;
+    }
+
+    .activity-button:hover { text-decoration-thickness: 2px; }
+    .activity-button:focus-visible { outline-offset: -4px; }
+
+    /* The tabs slide in once, when the directory first arrives */
+    @keyframes tab-in {
+      from { transform: translateX(100%); }
+    }
+
+    .user-list.just-loaded .card-tab {
+      animation: tab-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+      animation-delay: calc(var(--card-index) * 45ms);
+    }
+
+    /* ---------- Loading placeholders ---------- */
+    @keyframes pulse {
+      50% { opacity: 0.45; }
+    }
+
+    .skeleton-line {
+      height: 1rem;
+      margin-bottom: 0.75rem;
+      border-radius: 3px;
+      background: var(--skeleton);
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    .skeleton-line:nth-child(1) { width: 80%; height: 1.625rem; }
+    .skeleton-line:nth-child(2) { width: 55%; margin-bottom: 1.75rem; }
+    .skeleton-line:nth-child(3) { width: 90%; }
+
+    /* ---------- Empty and error messages ---------- */
+    .message {
+      max-width: 38rem;
+      padding: 1.75rem;
+      border-radius: 2px 14px 14px 2px;
+      background: var(--card);
+    }
+
+    .message h2 {
+      margin: 0 0 0.375rem;
+      font-family: var(--font-display);
+      font-size: 1.75rem;
+      font-stretch: 75%;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+
+    .message p { margin: 0 0 1.25rem; }
+
+    .message .button:hover,
+    .saved-notice .button:hover,
+    .side-panel .button:hover { color: var(--card); }
+
+    .button-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.625rem;
+    }
+
+    .suggestions { margin-bottom: 1.25rem; }
+    .suggestions p { margin-bottom: 0.5rem; font-weight: 600; }
+    .suggestions .button { white-space: normal; overflow-wrap: anywhere; }
+
+    .saved-notice {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1.5rem;
+      margin-bottom: 1rem;
+      padding: 0.75rem 1.25rem;
+      border-radius: 2px 14px 14px 2px;
+      background: var(--card);
+    }
+
+    .saved-notice p { margin: 0; }
+
+    /* ---------- Side panel ---------- */
+    @keyframes panel-in {
+      from { transform: translateX(100%); }
+    }
+
+    .side-panel {
+      width: min(100%, 480px);
+      max-width: none;
+      height: 100%;
+      max-height: none;
+      margin: 0 0 0 auto;
+      padding: 0;
+      border: 0;
+      background: var(--card);
+      color: var(--ink);
+      overscroll-behavior: contain;
+    }
+
+    .side-panel[open] { animation: panel-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .side-panel::backdrop { background: rgb(0 0 0 / 0.55); }
+
+    /* Fills the dialog, so a click on the dialog itself is always the backdrop */
+    .panel-content {
+      min-height: 100%;
+      padding: 1.5rem;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .panel-content h2,
+    .panel-content h3 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-stretch: 75%;
+      line-height: 1.15;
+    }
+
+    .panel-content h2 { font-size: 2.25rem; overflow-wrap: anywhere; }
+    .panel-content h3 { margin-bottom: 0.375rem; font-size: 1.5rem; }
+    .panel-content p { margin: 0 0 0.75rem; }
+    .panel-content section { margin-bottom: 2rem; }
+
+    .panel-content progress {
+      width: 100%;
+      height: 14px;
+      margin-bottom: 0.5rem;
+      accent-color: var(--tab);
+    }
+
+    .panel-content details { border-top: 1px solid var(--rule); }
+    .panel-content summary { padding: 0.75rem 0; cursor: pointer; }
+    .panel-content ul { margin: 0 0 1rem; padding-left: 1.25rem; }
+
+    .panel-content select {
+      width: 100%;
+      min-height: 44px;
+      padding: 0 0.5rem;
+      border: 2px solid var(--field-border);
+      border-radius: 4px;
+      background: var(--card);
+    }
+
+    .panel-content table {
+      width: 100%;
+      margin-bottom: 1.25rem;
+      border-collapse: collapse;
+    }
+
+    .panel-content th,
+    .panel-content td {
+      padding: 0.625rem 0.75rem 0.625rem 0;
+      border-top: 1px solid var(--rule);
+      font-weight: 400;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+
+    .compare-fields {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+
+    .compare-fields label { font-weight: 600; }
+
+    .compare-table { table-layout: fixed; }
+    .compare-table td, .compare-table th { vertical-align: top; }
+    .compare-table th[scope="row"] { color: var(--ink-soft); }
+    .compare-table th[scope="col"] { font-weight: 600; }
+    .compare-table tr > :first-child { width: 5.5rem; }
+
+    /* Each table row is also one bar of the chart */
+    .chart-table .bar-cell { width: 42%; }
+    .chart-table .value-cell { padding-right: 0; text-align: right; white-space: nowrap; }
+
+    .bar-track { background: var(--skeleton); }
+
+    .bar {
+      width: calc(var(--share) * 100%);
+      height: 14px;
+      border-radius: 0 4px 4px 0;
+      background: var(--tab);
+    }
+
+    /* ---------- Map ---------- */
+    .map-section {
+      display: grid;
+      grid-template-columns: minmax(0, 2.4fr) minmax(200px, 1fr);
+      gap: 1.5rem;
+      margin-bottom: 1rem;
+      padding: 1.25rem;
+      border-radius: 2px 14px 14px 2px;
+      background: var(--card);
+    }
+
+    .map-section h2 {
+      margin: 0 0 0.375rem;
+      font-family: var(--font-display);
+      font-size: 1.75rem;
+      font-stretch: 75%;
+      line-height: 1.15;
+    }
+
+    .map-section p { margin: 0 0 1rem; }
+    .map-section svg { display: block; width: 100%; height: auto; }
+
+    .map-land { fill: var(--rule); }
+    .map-grid { stroke: var(--rule); stroke-width: 0.4; }
+    .map-other { fill: var(--ink-soft); opacity: 0.55; }
+    .map-marker { cursor: pointer; outline: none; }
+    .map-marker circle { fill: var(--tab); stroke: var(--card); stroke-width: 1; }
+    .map-marker:focus-visible circle { stroke: var(--focus); stroke-width: 2.5; }
+
+    .map-marker text {
+      fill: var(--tab-ink);
+      font-family: var(--font-display);
+      font-size: 6px;
+      font-weight: 700;
+      text-anchor: middle;
+      dominant-baseline: central;
+    }
+
+    /* ---------- Tools menu ---------- */
+    .palette {
+      width: min(100% - 2rem, 560px);
+      max-width: none;
+      max-height: min(72vh, 600px);
+      margin: 12vh auto auto;
+      padding: 0;
+      border: 0;
+      border-radius: 2px 14px 14px 2px;
+      background: var(--card);
+      color: var(--ink);
+      overflow: hidden;
+    }
+
+    .palette[open] { display: flex; flex-direction: column; }
+    .palette::backdrop { background: rgb(0 0 0 / 0.55); }
+
+    .palette input {
+      flex: none;
+      width: 100%;
+      height: 60px;
+      padding: 0 1.25rem;
+      border: 0;
+      border-bottom: 3px solid var(--focus);
+      background: transparent;
+      font-size: 1.125rem;
+      outline: none;
+    }
+
+    .palette input::placeholder { color: var(--ink-soft); opacity: 1; }
+
+    .palette ul {
+      margin: 0;
+      padding: 0.5rem;
+      list-style: none;
+      overflow-y: auto;
+    }
+
+    .palette li {
+      padding: 0.625rem 0.75rem;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .palette li[aria-selected="true"] {
+      background: var(--ink);
+      color: var(--card);
+    }
+
+    .palette p { margin: 0; padding: 1.25rem; }
+
+    /* ---------- Short confirmations ---------- */
+    .toast {
+      position: fixed;
+      bottom: 1.5rem;
+      left: 50%;
+      max-width: calc(100% - 2rem);
+      margin: 0;
+      padding: 0.75rem 1.25rem;
+      border-radius: 4px;
+      background: var(--ink);
+      color: var(--page);
+      font-weight: 600;
+      transform: translateX(-50%);
+    }
+
+    .toast:empty { padding: 0; }
+
+    /* ---------- Footer ---------- */
+    footer {
+      margin-top: 2.5rem;
+      color: var(--ink-soft);
+    }
+
+    footer a { color: inherit; }
+
+    @media (max-width: 760px) {
+      .map-section { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 480px) {
+      .toolbar { flex-direction: column; align-items: flex-start; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="page">
+    <header>
+      <div class="title-row">
+        <h1>User directory</h1>
+        <button type="button" id="theme-button" class="button">Dark mode</button>
+      </div>
+
+      <div role="search">
+        <label class="search-label" for="search-input">Search by name or email</label>
+        <div class="search-field">
+          <input type="search" id="search-input" class="search-input"
+                 placeholder="Try Leanne or .biz"
+                 autocomplete="off" autocapitalize="none" spellcheck="false">
+          <kbd id="shortcut-hint" class="shortcut-hint" title="Press / to search">/</kbd>
+          <button type="button" id="clear-button" class="clear-button" aria-label="Clear search" hidden>
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div id="toolbar" class="toolbar">
+        <!-- role="status" makes screen readers announce each new count -->
+        <p id="result-count" class="result-count" role="status"></p>
+
+        <div id="toolbar-actions" class="toolbar-actions" hidden>
+          <button type="button" id="tools-button" class="button" aria-keyshortcuts="Control+K">All tools<kbd class="key-hint">Ctrl K</kbd></button>
+          <button type="button" id="favorites-button" class="button" aria-pressed="false">Favorites only</button>
+          <button type="button" id="copy-link-button" class="button" aria-live="polite">Copy link to this search</button>
+          <div class="sort-control">
+            <label for="sort-select">Sort by</label>
+            <select id="sort-select">
+              <option value="name-asc">Name (A to Z)</option>
+              <option value="name-desc">Name (Z to A)</option>
+              <option value="company-asc">Company (A to Z)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div id="saved-notice" class="saved-notice" hidden>
+        <p id="saved-notice-text"></p>
+        <button type="button" id="load-latest-button" class="button">Load latest</button>
+      </div>
+
+      <section id="map-section" class="map-section" aria-labelledby="map-title" hidden>
+        <div id="map-canvas"></div>
+        <div>
+          <h2 id="map-title">Where people are</h2>
+          <p id="map-caption" role="status"></p>
+          <p>Select a marker to go to that person. The sample coordinates are random, so most people are at sea.</p>
+          <button type="button" id="hide-map-button" class="button">Hide map</button>
+        </div>
+      </section>
+
+      <ul id="user-list" class="user-list" role="list" aria-label="Users"></ul>
+
+      <section id="empty-message" class="message" hidden>
+        <h2 id="empty-title"></h2>
+        <div id="suggestions" class="suggestions" hidden>
+          <p>Did you mean</p>
+          <div id="suggestion-list" class="button-row"></div>
+        </div>
+        <p id="empty-text"></p>
+        <button type="button" id="empty-clear-button" class="button">Clear search</button>
+      </section>
+
+      <section id="error-message" class="message" hidden>
+        <div role="alert">
+          <h2>Users could not be loaded</h2>
+          <p id="error-text"></p>
+        </div>
+        <!-- Outside the alert, so screen readers do not read out every second -->
+        <p id="retry-text"></p>
+        <p id="saved-text" hidden></p>
+        <div class="button-row">
+          <button type="button" id="retry-button" class="button">Try again</button>
+          <button type="button" id="show-saved-button" class="button" hidden>Show saved copy</button>
+        </div>
+      </section>
+
+      <noscript>
+        <p class="message">This page needs JavaScript to load and search users. Turn it on in your browser settings, then reload.</p>
+      </noscript>
+    </main>
+
+    <footer>
+      Sample data from <a href="https://jsonplaceholder.typicode.com/">JSONPlaceholder</a>
+    </footer>
+  </div>
+
+  <dialog id="side-panel" class="side-panel" aria-labelledby="panel-title">
+    <div class="panel-content">
+      <div class="panel-header">
+        <h2 id="panel-title"></h2>
+        <button type="button" id="panel-close-button" class="button">Close</button>
+      </div>
+      <div id="panel-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="palette" class="palette" aria-label="All tools">
+    <input type="text" id="palette-input" placeholder="Find a tool or a person"
+           role="combobox" aria-label="Find a tool or a person" aria-expanded="true"
+           aria-controls="palette-list" aria-autocomplete="list"
+           autocomplete="off" autocapitalize="none" spellcheck="false">
+    <ul id="palette-list" role="listbox" aria-label="Tools and people"></ul>
+    <p id="palette-empty" hidden>Nothing matches. Try a shorter word, like map or export.</p>
+  </dialog>
+
+  <p id="toast" class="toast" role="status"></p>
+
+  <script>
+    "use strict";
+
+    // ---------- Settings ----------
+    const API_URL = "https://jsonplaceholder.typicode.com/users";
+    const TODOS_URL = "https://jsonplaceholder.typicode.com/todos";
+    const REQUEST_TIMEOUT_MS = 10000;
+    const RETRY_DELAYS_S = [5, 10, 20, 40];
+    const SKELETON_COUNT = 6;
+    const DEFAULT_SORT = "name-asc";
+    const URL_UPDATE_DELAY_MS = 250;
+    const SAVED_USERS_KEY = "directory-users";
+    const FAVORITES_KEY = "directory-favorites";
+    const THEME_KEY = "directory-theme";
+    const MAX_SUGGESTIONS = 3;
+    const MIN_SIMILARITY = 0.6;   // 1 is identical, 0 is nothing in common
+    const EARTH_RADIUS_KM = 6371;
+    const KM_PER_MILE = 1.609344;
+
+    // ---------- Page elements ----------
+    const searchInput = document.getElementById("search-input");
+    const shortcutHint = document.getElementById("shortcut-hint");
+    const clearButton = document.getElementById("clear-button");
+    const toolbar = document.getElementById("toolbar");
+    const resultCount = document.getElementById("result-count");
+    const toolbarActions = document.getElementById("toolbar-actions");
+    const copyLinkButton = document.getElementById("copy-link-button");
+    const sortSelect = document.getElementById("sort-select");
+    const userList = document.getElementById("user-list");
+    const emptyMessage = document.getElementById("empty-message");
+    const emptyTitle = document.getElementById("empty-title");
+    const emptyClearButton = document.getElementById("empty-clear-button");
+    const suggestions = document.getElementById("suggestions");
+    const suggestionList = document.getElementById("suggestion-list");
+    const errorMessage = document.getElementById("error-message");
+    const errorText = document.getElementById("error-text");
+    const retryButton = document.getElementById("retry-button");
+    const savedText = document.getElementById("saved-text");
+    const showSavedButton = document.getElementById("show-saved-button");
+    const savedNotice = document.getElementById("saved-notice");
+    const savedNoticeText = document.getElementById("saved-notice-text");
+    const loadLatestButton = document.getElementById("load-latest-button");
+    const sidePanel = document.getElementById("side-panel");
+    const panelTitle = document.getElementById("panel-title");
+    const panelBody = document.getElementById("panel-body");
+    const panelCloseButton = document.getElementById("panel-close-button");
+    const themeButton = document.getElementById("theme-button");
+    const emptyText = document.getElementById("empty-text");
+    const retryText = document.getElementById("retry-text");
+    const toolsButton = document.getElementById("tools-button");
+    const favoritesButton = document.getElementById("favorites-button");
+    const mapSection = document.getElementById("map-section");
+    const mapCanvas = document.getElementById("map-canvas");
+    const mapCaption = document.getElementById("map-caption");
+    const hideMapButton = document.getElementById("hide-map-button");
+    const palette = document.getElementById("palette");
+    const paletteInput = document.getElementById("palette-input");
+    const paletteList = document.getElementById("palette-list");
+    const paletteEmpty = document.getElementById("palette-empty");
+    const toast = document.getElementById("toast");
+
+    // ---------- State ----------
+    // Users are fetched once and kept here, so searching never re-fetches.
+    // The value stays null until the first successful load.
+    let allUsers = null;
+
+    // The users on screen now: filtered and sorted. Exports, the map and the chart use it.
+    let currentMatches = [];
+
+    // IDs of cards whose details are open, so they stay open while typing.
+    const openCardIds = new Set();
+
+    // True while the page shows the copy saved on this device.
+    let isSavedCopy = false;
+
+    // Tasks and posts already loaded, stored by user ID.
+    const activityCache = new Map();
+
+    // Every task in the API, loaded the first time the chart is opened.
+    let allTodos = null;
+
+    // Cancels the side panel request that is running now, if there is one.
+    let panelController = null;
+
+    // Waits for a pause in typing before the page address is updated.
+    let urlTimer = null;
+
+    // Goes up with every load, so the answer to an older one can be ignored.
+    let loadNumber = 0;
+    let retryCount = 0;
+    let retryTimer = null;
+
+    let favoriteIds = readFavorites();
+    let favoritesOnly = false;
+    let isMapVisible = false;
+
+    // The commands listed in the tools menu, and which one is highlighted.
+    let paletteCommands = [];
+    let paletteIndex = 0;
+
+    let toastTimer = null;
+    let copyLinkTimer = null;
+
+    // ---------- Loading the data ----------
+    async function fetchList(url, signal) {
+      const response = await fetch(url, { signal });
+
+      // fetch() only rejects on network failure, so a 404 or 500 needs its own check.
+      if (!response.ok) {
+        const error = new Error(`Request failed with status ${response.status}`);
+        error.status = response.status;
+        throw error;
+      }
+
+      const list = await response.json();
+      const isObject = (item) => typeof item === "object" && item !== null;
+      if (!Array.isArray(list) || !list.every(isObject)) {
+        throw new SyntaxError("Expected the API to return a list of objects");
+      }
+      return list;
+    }
+
+    // Checks that every detail the page uses is there, so that incomplete data
+    // leads to a clear message instead of a crash halfway through a card.
+    function isValidUser(user) {
+      const { name, email, phone, website, company, address } = user ?? {};
+      const texts = [
+        name, email, phone, website, company?.name,
+        address?.street, address?.suite, address?.city, address?.zipcode
+      ];
+      const coordinates = [address?.geo?.lat, address?.geo?.lng];
+      return Number.isInteger(user?.id) &&
+        texts.every((text) => typeof text === "string") &&
+        coordinates.every((value) => Number.isFinite(Number.parseFloat(value)));
+    }
+
+    async function fetchUsers() {
+      const users = await fetchList(API_URL, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+      if (!users.every(isValidUser)) {
+        throw new SyntaxError("Some users are missing details");
+      }
+      return users;
+    }
+
+    async function loadUsers({ isAutomaticRetry = false } = {}) {
+      loadNumber += 1;
+      const thisLoad = loadNumber;
+      clearInterval(retryTimer);
+      allUsers = null;
+      isSavedCopy = false;
+
+      // An automatic retry leaves the error on screen, so the page does not flicker.
+      if (isAutomaticRetry) {
+        retryText.textContent = "Trying again now.";
+      } else {
+        retryCount = 0;
+        showLoading();
+      }
+
+      let users;
+      try {
+        users = await fetchUsers();
+      } catch (error) {
+        if (thisLoad !== loadNumber) return;
+        console.error("Could not load users:", error);
+        showError(error);
+        scheduleRetry();
+        return;
+      }
+
+      if (thisLoad !== loadNumber) return;
+      allUsers = users;
+      saveUsers(allUsers);
+      renderUsers({ animateTabs: true });
+    }
+
+    // Exponential backoff: each wait is about twice as long as the last, so a
+    // struggling server gets room to recover. The random extra seconds stop
+    // many visitors from all retrying at the same moment.
+    function scheduleRetry() {
+      if (retryCount === RETRY_DELAYS_S.length) {
+        retryText.textContent = "Automatic retries have stopped.";
+        return;
+      }
+
+      let secondsLeft = RETRY_DELAYS_S[retryCount] + Math.floor(Math.random() * 3);
+      retryCount += 1;
+
+      const tick = () => {
+        if (secondsLeft === 0) {
+          loadUsers({ isAutomaticRetry: true });
+          return;
+        }
+        const unit = secondsLeft === 1 ? "second" : "seconds";
+        retryText.textContent = `Trying again in ${secondsLeft} ${unit}.`;
+        secondsLeft -= 1;
+      };
+      tick();
+      retryTimer = setInterval(tick, 1000);
+    }
+
+    function describeError(error) {
+      if (error.name === "TimeoutError") {
+        return "The server took too long to respond. Wait a moment, then try again.";
+      }
+      if (error.status) {
+        return `The server returned an error (status ${error.status}). Wait a moment, then try again.`;
+      }
+      if (error instanceof SyntaxError) {
+        return "The server sent data this page could not read. Wait a moment, then try again.";
+      }
+      return "The server could not be reached. Check your internet connection, then try again.";
+    }
+
+    // ---------- Offline copy ----------
+    function saveUsers(users) {
+      try {
+        localStorage.setItem(SAVED_USERS_KEY, JSON.stringify({ savedAt: Date.now(), users }));
+      } catch (error) {
+        // Storage is full or blocked. The page works, but without an offline copy.
+      }
+    }
+
+    // Returns { savedAt, users }, or null if there is no usable copy.
+    function readSavedUsers() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVED_USERS_KEY));
+        const isUsable = Number.isFinite(saved.savedAt) &&
+          saved.users.length > 0 &&
+          saved.users.every(isValidUser);
+        return isUsable ? saved : null;
+      } catch (error) {
+        return null; // Nothing saved, storage blocked, or damaged data.
+      }
+    }
+
+    function formatSavedTime(savedAt) {
+      return new Date(savedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    }
+
+    function showSavedUsers() {
+      const saved = readSavedUsers();
+      if (saved === null) return;
+
+      loadNumber += 1; // Ignore any retry that is still running
+      clearInterval(retryTimer);
+      allUsers = saved.users;
+      isSavedCopy = true;
+      savedNoticeText.textContent = `You are viewing a copy saved on ${formatSavedTime(saved.savedAt)}.`;
+      renderUsers({ animateTabs: true });
+      searchInput.focus();
+    }
+
+    // ---------- Searching and sorting ----------
+    function getSearchTerm() {
+      return searchInput.value.trim().toLowerCase();
+    }
+
+    function filterUsers(users, term) {
+      return users.filter((user) =>
+        user.name.toLowerCase().includes(term) ||
+        user.email.toLowerCase().includes(term)
+      );
+    }
+
+    // ---------- Search operators ----------
+    // Plain text is always handled by filterUsers() above. Operators only apply
+    // when the search contains one, such as: company:group -city:"south elvis"
+    const FIELD_READERS = {
+      name: (user) => user.name,
+      email: (user) => user.email,
+      company: (user) => user.company.name,
+      city: (user) => user.address.city
+    };
+
+    function parseQuery(text) {
+      const query = { text, isAdvanced: false, conditions: [] };
+      if (!/(^|\s)-?(name|email|company|city):/.test(text)) return query;
+
+      query.isAdvanced = true;
+      // An optional minus, an optional field, then a "quoted phrase" or a word
+      const pattern = /(-?)(?:(name|email|company|city):\s*)?("[^"]*"?|[^\s"]*)/g;
+      for (const [, minus, field, value] of text.matchAll(pattern)) {
+        const wanted = value.replaceAll('"', "").trim();
+        if (wanted !== "") {
+          query.conditions.push({ field, text: wanted, isExcluded: minus === "-" });
+        }
+      }
+      return query;
+    }
+
+    // A word without a field can be in the name or the email, like a plain search.
+    function getConditionFields(condition) {
+      return condition.field ? [condition.field] : ["name", "email"];
+    }
+
+    function meetsCondition(user, condition) {
+      const isFound = getConditionFields(condition).some((field) =>
+        FIELD_READERS[field](user).toLowerCase().includes(condition.text)
+      );
+      return isFound !== condition.isExcluded;
+    }
+
+    function findMatches(query) {
+      const found = query.isAdvanced
+        ? allUsers.filter((user) => query.conditions.every((condition) => meetsCondition(user, condition)))
+        : filterUsers(allUsers, query.text);
+      return favoritesOnly ? found.filter((user) => favoriteIds.has(user.id)) : found;
+    }
+
+    // The pieces of text to highlight in one field of a card.
+    function getHighlightTerms(query, field) {
+      if (query.isAdvanced) {
+        return query.conditions
+          .filter((condition) => !condition.isExcluded && getConditionFields(condition).includes(field))
+          .map((condition) => condition.text);
+      }
+      const isSearched = field === "name" || field === "email";
+      return isSearched && query.text !== "" ? [query.text] : [];
+    }
+
+    // "Mrs. Dennis Schulist" is filed under D for Dennis, not M for Mrs.
+    function getFilingName(user) {
+      return user.name.replace(/^(mr|mrs|ms|miss|dr)\.?\s+/i, "");
+    }
+
+    function sortUsers(users, order) {
+      const byName = (a, b) => getFilingName(a).localeCompare(getFilingName(b));
+      const byCompany = (a, b) => a.company.name.localeCompare(b.company.name);
+
+      // Copy first, because sort() changes the array it is called on.
+      const sorted = [...users];
+      if (order === "name-desc") return sorted.sort((a, b) => byName(b, a));
+      if (order === "company-asc") return sorted.sort(byCompany);
+      return sorted.sort(byName);
+    }
+
+    // ---------- "Did you mean" suggestions ----------
+    // Levenshtein distance: the fewest single-letter edits (add, remove or
+    // replace) that turn one word into the other. It fills a grid row by row,
+    // and only ever needs the previous row, so just two rows are kept.
+    function getEditDistance(a, b) {
+      let previousRow = Array.from({ length: b.length + 1 }, (_, column) => column);
+
+      for (let row = 1; row <= a.length; row += 1) {
+        const currentRow = [row];
+        for (let column = 1; column <= b.length; column += 1) {
+          const replaceCost = a[row - 1] === b[column - 1] ? 0 : 1;
+          currentRow[column] = Math.min(
+            previousRow[column] + 1,                  // remove a letter
+            currentRow[column - 1] + 1,               // add a letter
+            previousRow[column - 1] + replaceCost     // replace, or keep a match
+          );
+        }
+        previousRow = currentRow;
+      }
+
+      return previousRow[b.length];
+    }
+
+    // Compares with the whole word and with its beginning, so a typo is
+    // caught even before the person finishes typing the word.
+    function getSimilarity(term, word) {
+      const beginning = word.slice(0, term.length);
+      const compare = (other) =>
+        1 - getEditDistance(term, other) / Math.max(term.length, other.length);
+      return Math.max(compare(word), compare(beginning));
+    }
+
+    function getBestSimilarity(term, words) {
+      const scores = words
+        .filter((word) => word.length >= 3)
+        .map((word) => getSimilarity(term, word.toLowerCase()));
+      return Math.max(0, ...scores);
+    }
+
+    // Returns the closest names or emails, best match first.
+    function getSuggestions(users, term) {
+      if (term.length < 3) return [];
+
+      return users
+        .map((user) => {
+          const name = getFilingName(user);
+          const emailParts = user.email.split(/[@._]/).slice(0, -1); // without .com, .biz
+          const nameScore = getBestSimilarity(term, [name, ...name.split(" ")]);
+          const emailScore = getBestSimilarity(term, [user.email, ...emailParts]);
+          return nameScore >= emailScore
+            ? { text: user.name, score: nameScore }
+            : { text: user.email, score: emailScore };
+        })
+        .filter((suggestion) => suggestion.score >= MIN_SIMILARITY)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, MAX_SUGGESTIONS);
+    }
+
+    function renderSuggestions(term) {
+      const found = getSuggestions(allUsers, term);
+      suggestions.hidden = found.length === 0;
+      suggestionList.replaceChildren(
+        ...found.map(({ text }) => {
+          const button = createElement("button", "button", text);
+          button.type = "button";
+          button.addEventListener("click", () => setSearch(text));
+          return button;
+        })
+      );
+    }
+
+    // ---------- Shareable links ----------
+    // The search lives in the address after the #, like #q=leanne&sort=name-desc.
+    function writeSearchToUrl() {
+      clearTimeout(urlTimer);
+
+      const params = new URLSearchParams();
+      const text = searchInput.value.trim();
+      if (text !== "") params.set("q", text);
+      if (sortSelect.value !== DEFAULT_SORT) params.set("sort", sortSelect.value);
+
+      const hash = params.toString();
+      const address = hash === "" ? location.pathname + location.search : `#${hash}`;
+      try {
+        // replaceState avoids adding a Back button step for every letter typed.
+        history.replaceState(null, "", address);
+      } catch (error) {
+        // Some browsers refuse this for local files. Searching still works.
+      }
+    }
+
+    function scheduleUrlUpdate() {
+      clearTimeout(urlTimer);
+      urlTimer = setTimeout(writeSearchToUrl, URL_UPDATE_DELAY_MS);
+    }
+
+    function readSearchFromUrl() {
+      const params = new URLSearchParams(location.hash.slice(1));
+      const sort = params.get("sort");
+      const isKnownSort = [...sortSelect.options].some((option) => option.value === sort);
+
+      searchInput.value = params.get("q") ?? "";
+      sortSelect.value = isKnownSort ? sort : DEFAULT_SORT;
+    }
+
+    async function copySearchLink() {
+      const originalText = "Copy link to this search";
+      writeSearchToUrl();
+
+      try {
+        await navigator.clipboard.writeText(location.href);
+        copyLinkButton.textContent = "Link copied";
+      } catch (error) {
+        copyLinkButton.textContent = "Copy it from the address bar";
+      }
+
+      clearTimeout(copyLinkTimer);
+      copyLinkTimer = setTimeout(() => {
+        copyLinkButton.textContent = originalText;
+      }, 2500);
+    }
+
+    // ---------- Favorites ----------
+    function readFavorites() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY));
+        return new Set(Array.isArray(saved) ? saved.filter(Number.isInteger) : []);
+      } catch (error) {
+        return new Set(); // Storage blocked or damaged data.
+      }
+    }
+
+    function toggleFavorite(user, button) {
+      if (favoriteIds.has(user.id)) {
+        favoriteIds.delete(user.id);
+      } else {
+        favoriteIds.add(user.id);
+      }
+
+      try {
+        localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favoriteIds]));
+      } catch (error) {
+        // Storage is blocked. Favorites still work, but only for this visit.
+      }
+
+      button.setAttribute("aria-pressed", String(favoriteIds.has(user.id)));
+      if (favoritesOnly) renderUsers();
+    }
+
+    function setFavoritesOnly(isOn) {
+      favoritesOnly = isOn;
+      favoritesButton.setAttribute("aria-pressed", String(isOn));
+      renderUsers();
+    }
+
+    // ---------- Exporting ----------
+    function downloadFile(fileName, type, text) {
+      const url = URL.createObjectURL(new Blob([text], { type }));
+      const link = createElement("a");
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000); // Free the memory
+
+      const count = currentMatches.length;
+      showToast(`Saved ${fileName} with ${count} ${count === 1 ? "person" : "people"}`);
+    }
+
+    // Quotes every value. Spreadsheets run cells that start with = + - or @ as
+    // formulas, so those get an apostrophe in front to keep them as plain text.
+    function toCsvCell(value) {
+      const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+      return `"${safeValue.replaceAll('"', '""')}"`;
+    }
+
+    function exportCsv() {
+      const rows = [
+        ["Name", "Email", "Company", "Phone", "Website", "City"],
+        ...currentMatches.map((user) =>
+          [user.name, user.email, user.company.name, user.phone, user.website, user.address.city]
+        )
+      ];
+      const text = rows.map((row) => row.map(toCsvCell).join(",")).join("\r\n");
+      downloadFile("users.csv", "text/csv;charset=utf-8", `\uFEFF${text}\r\n`); // The mark tells Excel it is UTF-8
+    }
+
+    // vCard is the contact format that phones, Outlook and Gmail can import.
+    function toVcardText(value) {
+      return value.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+    }
+
+    function toVcard(user) {
+      const { street, suite, city, zipcode } = user.address;
+      const address = ["", suite, street, city, "", zipcode, ""].map(toVcardText).join(";");
+      return [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        `FN:${toVcardText(user.name)}`,
+        `N:;${toVcardText(user.name)};;;`,
+        `ORG:${toVcardText(user.company.name)}`,
+        `EMAIL:${toVcardText(user.email)}`,
+        `TEL:${toVcardText(user.phone)}`,
+        `URL:${toVcardText(user.website)}`,
+        `ADR:${address}`,
+        "END:VCARD"
+      ].join("\r\n");
+    }
+
+    function exportContacts() {
+      const text = currentMatches.map(toVcard).join("\r\n");
+      downloadFile("users.vcf", "text/vcard;charset=utf-8", `${text}\r\n`);
+    }
+
+    function showToast(message) {
+      clearTimeout(toastTimer);
+      toast.textContent = message;
+      toastTimer = setTimeout(() => {
+        toast.textContent = "";
+      }, 4000);
+    }
+
+    // ---------- Building cards ----------
+    // Text is always added with textContent or text nodes, never innerHTML,
+    // so nothing from the API or the search box can run as HTML.
+    function createElement(tag, className, text) {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (text !== undefined) element.textContent = text;
+      return element;
+    }
+
+    function createSvgElement(tag, attributes = {}) {
+      const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [name, value] of Object.entries(attributes)) {
+        element.setAttribute(name, value);
+      }
+      return element;
+    }
+
+    // Adds text to an element, wrapping every match of every term in <mark>.
+    function appendHighlighted(element, text, terms) {
+      const lowerText = text.toLowerCase();
+      const matches = [];
+      for (const term of terms) {
+        let start = lowerText.indexOf(term);
+        while (start !== -1) {
+          matches.push({ start, end: start + term.length });
+          start = lowerText.indexOf(term, start + term.length);
+        }
+      }
+      matches.sort((a, b) => a.start - b.start);
+
+      let position = 0;
+      for (const match of matches) {
+        if (match.end <= position) continue; // Already inside the last highlight
+        const start = Math.max(match.start, position);
+        element.append(
+          text.slice(position, start),
+          createElement("mark", "", text.slice(start, match.end))
+        );
+        position = match.end;
+      }
+
+      element.append(text.slice(position));
+    }
+
+    function createFavoriteButton(user) {
+      const icon = createSvgElement("svg", { width: 24, height: 24, viewBox: "0 0 24 24", "aria-hidden": "true" });
+      icon.append(createSvgElement("path", {
+        d: "M12 2.8l2.8 5.8 6.4.9-4.6 4.5 1.1 6.3L12 17.3l-5.7 3 1.1-6.3L2.8 9.5l6.4-.9z"
+      }));
+
+      const button = createElement("button", "favorite-button");
+      button.type = "button";
+      button.setAttribute("aria-label", `Favorite ${user.name}`);
+      button.setAttribute("aria-pressed", String(favoriteIds.has(user.id)));
+      button.append(icon);
+      button.addEventListener("click", () => toggleFavorite(user, button));
+      return button;
+    }
+
+    function createThumbTab(user) {
+      const letter = getFilingName(user).charAt(0).toUpperCase();
+      const alphabetIndex = letter.charCodeAt(0) - "A".charCodeAt(0);
+      const letterPosition = Math.min(Math.max(alphabetIndex / 25, 0), 1);
+
+      const tab = createElement("span", "card-tab", letter);
+      tab.style.setProperty("--letter-position", letterPosition);
+      tab.setAttribute("aria-hidden", "true");
+      return tab;
+    }
+
+    function createDetails(user, query) {
+      const details = createElement("details", "card-details");
+      details.open = openCardIds.has(user.id);
+      details.addEventListener("toggle", () => {
+        if (details.open) {
+          openCardIds.add(user.id);
+        } else {
+          openCardIds.delete(user.id);
+        }
+      });
+
+      const list = createElement("dl");
+      const rows = [
+        ["Phone", user.phone],
+        ["Website", user.website],
+        ["City", user.address.city]
+      ];
+      for (const [label, value] of rows) {
+        const cell = createElement("dd");
+        appendHighlighted(cell, value, label === "City" ? getHighlightTerms(query, "city") : []);
+        list.append(createElement("dt", "", label), cell);
+      }
+
+      details.append(createElement("summary", "", "More details"), list);
+      return details;
+    }
+
+    function createCardFooter(user, query) {
+      const activityButton = createElement("button", "activity-button", "View activity");
+      activityButton.type = "button";
+      activityButton.setAttribute("aria-label", `View activity for ${user.name}`);
+      activityButton.addEventListener("click", () => openActivity(user));
+
+      const footer = createElement("div", "card-footer");
+      footer.append(createDetails(user, query), activityButton);
+      return footer;
+    }
+
+    function createUserCard(user, query, index) {
+      const card = createElement("li", "card");
+      card.dataset.userId = user.id;
+      card.tabIndex = -1; // Lets arrow keys focus it without adding a Tab stop
+      card.style.setProperty("--card-index", index);
+
+      const name = createElement("h2", "card-name");
+      appendHighlighted(name, user.name, getHighlightTerms(query, "name"));
+
+      const company = createElement("p", "card-company");
+      appendHighlighted(company, user.company.name, getHighlightTerms(query, "company"));
+
+      const email = createElement("a", "card-email");
+      email.href = `mailto:${user.email}`;
+      appendHighlighted(email, user.email, getHighlightTerms(query, "email"));
+
+      const main = createElement("div", "card-main");
+      main.append(name, company, email, createThumbTab(user), createFavoriteButton(user));
+
+      card.append(main, createCardFooter(user, query));
+      return card;
+    }
+
+    function createSkeletonCard() {
+      const card = createElement("li", "card");
+      card.setAttribute("aria-hidden", "true");
+
+      const main = createElement("div", "card-main");
+      for (let line = 0; line < 3; line += 1) {
+        main.append(createElement("div", "skeleton-line"));
+      }
+
+      card.append(main);
+      return card;
+    }
+
+    // ---------- Animated reordering ----------
+    // Uses the FLIP technique: note where each card was, let the page lay out
+    // the new list, then start each card from its old place and glide it home.
+    function measureCards() {
+      const positions = new Map();
+      for (const card of userList.querySelectorAll("[data-user-id]")) {
+        positions.set(card.dataset.userId, card.getBoundingClientRect());
+      }
+      return positions;
+    }
+
+    function animateCards(oldPositions) {
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+      const newPositions = measureCards();
+      for (const card of userList.children) {
+        const oldPosition = oldPositions.get(card.dataset.userId);
+        const newPosition = newPositions.get(card.dataset.userId);
+
+        if (!oldPosition) {
+          card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+          continue;
+        }
+
+        const moveX = oldPosition.left - newPosition.left;
+        const moveY = oldPosition.top - newPosition.top;
+        if (moveX !== 0 || moveY !== 0) {
+          card.animate(
+            [{ transform: `translate(${moveX}px, ${moveY}px)` }, { transform: "none" }],
+            { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+          );
+        }
+      }
+    }
+
+    // ---------- Moving between cards with the keyboard ----------
+    function getCards() {
+      return [...userList.querySelectorAll("[data-user-id]")];
+    }
+
+    function getUserOfCard(card) {
+      return allUsers.find((user) => String(user.id) === card.dataset.userId);
+    }
+
+    // Finds the nearest card in the row above (-1) or below (1), whatever the
+    // number of columns. Returns undefined when there is no such row.
+    function findCardInNextRow(cards, current, direction) {
+      const rowsThatWay = cards
+        .map((card) => card.offsetTop)
+        .filter((top) => (top - current.offsetTop) * direction > 0);
+      if (rowsThatWay.length === 0) return undefined;
+
+      const nextRow = direction === 1 ? Math.min(...rowsThatWay) : Math.max(...rowsThatWay);
+      const distance = (card) => Math.abs(card.offsetLeft - current.offsetLeft);
+      return cards
+        .filter((card) => card.offsetTop === nextRow)
+        .sort((a, b) => distance(a) - distance(b))[0];
+    }
+
+    function handleCardKey(event) {
+      const cards = getCards();
+      const card = event.target;
+      const index = cards.indexOf(card);
+      let next;
+
+      switch (event.key) {
+        case "ArrowRight": next = cards[index + 1]; break;
+        case "ArrowLeft": next = cards[index - 1]; break;
+        case "ArrowDown": next = findCardInNextRow(cards, card, 1); break;
+        case "ArrowUp": next = findCardInNextRow(cards, card, -1) ?? searchInput; break;
+        case "Home": next = cards[0]; break;
+        case "End": next = cards.at(-1); break;
+        case "Enter": openActivity(getUserOfCard(card)); break;
+        default: return;
+      }
+
+      event.preventDefault();
+      next?.focus();
+    }
+
+    // After cards are rebuilt, puts focus back on the same person, or on whoever
+    // took their place, so keyboard users do not lose their position.
+    function restoreCardFocus(userId, index) {
+      const cards = getCards();
+      const card = cards.find((item) => item.dataset.userId === userId) ??
+        cards[Math.min(index, cards.length - 1)];
+      (card ?? searchInput).focus();
+    }
+
+    // ---------- Map ----------
+    // Simplified coastlines. Each pair is longitude,latitude.
+    const LAND_SHAPES = [
+      // North America, Greenland and the Canadian Arctic
+      "-168,66 -156,71 -128,70 -110,68 -95,72 -82,69 -82,64 -94,59 -88,56 -80,52 -79,58 -78,62 -65,59 -56,52 -66,45 -70,42 -76,35 -81,31 -80,25 -84,30 -90,29 -97,27 -97,21 -91,18 -87,21 -88,16 -83,14 -82,9 -78,8 -85,11 -95,16 -105,20 -112,29 -114,31 -110,23 -117,33 -124,40 -124,48 -135,58 -150,60 -164,55 -158,59 -165,62",
+      "-73,78 -60,80 -30,80 -20,75 -25,70 -42,60 -52,65 -55,70",
+      "-88,73 -75,72 -62,66 -70,63 -78,70",
+      "-90,77 -65,80 -78,76",
+      // South America
+      "-78,8 -72,12 -62,10 -52,5 -44,-2 -35,-6 -39,-15 -41,-22 -48,-26 -54,-34 -58,-38 -65,-42 -68,-50 -66,-55 -74,-52 -73,-38 -71,-20 -76,-14 -81,-5 -80,1",
+      // Africa and Madagascar
+      "-6,36 10,37 11,33 20,31 32,31 37,21 43,12 51,12 42,-2 39,-8 40,-16 35,-22 32,-29 26,-34 18,-34 14,-22 12,-14 13,-6 9,1 9,4 -5,5 -12,8 -17,14 -16,22 -10,30",
+      "49,-12 50,-16 47,-25 44,-23 44,-16",
+      // Europe and Asia
+      "-9,37 -9,43 -2,44 -5,48 3,51 8,54 10,57 12,54 21,55 24,59 30,60 22,60 21,63 25,65 17,61 18,59 13,55 11,59 5,60 12,66 25,71 41,67 44,66 54,68 68,68 73,73 87,75 104,78 113,74 140,73 160,70 180,69 180,65 170,60 163,60 162,56 157,51 156,57 163,62 150,59 137,54 140,48 131,43 127,39 129,35 126,35 125,39 121,39 118,39 122,37 119,35 122,30 118,24 110,21 106,19 109,12 105,9 100,13 103,2 99,8 98,16 94,17 91,22 87,21 80,15 80,10 77,8 73,17 70,21 66,25 57,26 50,30 48,30 51,25 56,25 59,22 52,16 44,13 39,21 35,28 35,32 36,36 30,36 27,37 26,40 24,38 22,37 19,42 13,45 18,40 16,38 12,42 9,44 3,43 0,40 -2,37 -6,36",
+      "-5,50 1,51 0,54 -3,58 -5,58 -5,54",
+      "-24,65 -14,65 -19,63",
+      // Japan, Indonesia and New Guinea
+      "130,32 136,34 141,36 142,40 145,43 141,45 140,41 136,37 131,34",
+      "95,5 102,0 106,-6 102,-5",
+      "109,1 117,7 117,-3 110,-3",
+      "131,-1 141,-3 150,-10 143,-9 138,-8",
+      // Australia and New Zealand
+      "114,-22 122,-18 129,-15 136,-12 137,-16 141,-17 142,-11 146,-19 153,-26 150,-37 143,-39 138,-35 131,-32 123,-34 115,-34",
+      "173,-35 178,-38 174,-41 171,-46 167,-46 172,-41",
+      // Antarctica
+      "-180,-78 -150,-77 -100,-73 -65,-65 -60,-75 -30,-78 0,-70 50,-67 110,-66 160,-70 180,-78 180,-90 -180,-90"
+    ];
+
+    function toggleMap() {
+      isMapVisible = !isMapVisible;
+      renderMap();
+      if (isMapVisible) mapSection.scrollIntoView({ block: "nearest" });
+    }
+
+    function goToCard(userId) {
+      const card = getCards().find((item) => item.dataset.userId === String(userId));
+      card?.focus();
+      card?.scrollIntoView({ block: "center" });
+    }
+
+    function createMapMarker(user, x, y) {
+      const marker = createSvgElement("g", {
+        class: "map-marker",
+        transform: `translate(${x} ${y})`,
+        role: "button",
+        tabindex: 0,
+        "aria-label": `Go to ${user.name}`
+      });
+      const tooltip = createSvgElement("title");
+      tooltip.textContent = user.name;
+      const letter = createSvgElement("text");
+      letter.textContent = getFilingName(user).charAt(0).toUpperCase();
+      marker.append(tooltip, createSvgElement("circle", { r: 4.8 }), letter);
+
+      marker.addEventListener("click", () => goToCard(user.id));
+      marker.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          goToCard(user.id);
+        }
+      });
+      return marker;
+    }
+
+    // Longitude is used directly as x, and latitude as y with its sign flipped,
+    // because SVG counts down the screen while latitude counts up.
+    function renderMap() {
+      mapSection.hidden = !isMapVisible;
+      if (!isMapVisible) return;
+
+      const land = createSvgElement("g", { class: "map-land", transform: "scale(1 -1)" });
+      land.append(...LAND_SHAPES.map((points) => createSvgElement("polygon", { points })));
+
+      const grid = createSvgElement("g", { class: "map-grid" });
+      for (let x = -150; x <= 150; x += 30) {
+        grid.append(createSvgElement("line", { x1: x, x2: x, y1: -84, y2: 80 }));
+      }
+      for (let y = -60; y <= 60; y += 30) {
+        grid.append(createSvgElement("line", { x1: -180, x2: 180, y1: y, y2: y }));
+      }
+
+      const matchIds = new Set(currentMatches.map((user) => user.id));
+      const others = [];
+      const markers = [];
+      for (const user of allUsers) {
+        const x = Number(user.address.geo.lng);
+        const y = -Number(user.address.geo.lat);
+        if (matchIds.has(user.id)) {
+          markers.push(createMapMarker(user, x, y));
+        } else {
+          others.push(createSvgElement("circle", { class: "map-other", cx: x, cy: y, r: 2.5 }));
+        }
+      }
+
+      const svg = createSvgElement("svg", {
+        viewBox: "-180 -84 360 164",
+        role: "group",
+        "aria-label": "World map of the people in your results"
+      });
+      svg.append(land, grid, ...others, ...markers);
+      mapCanvas.replaceChildren(svg);
+      mapCaption.textContent = `${markers.length} of ${allUsers.length} people highlighted.`;
+    }
+
+    // ---------- Side panel ----------
+    // Stops the page scrolling behind an open panel or menu. The padding takes
+    // the place of the scrollbar, so nothing moves sideways.
+    function lockPageScroll() {
+      const root = document.documentElement;
+      if (root.style.overflow === "hidden") return;
+      const scrollbarWidth = Math.max(0, window.innerWidth - root.clientWidth);
+      root.style.overflow = "hidden";
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    function unlockPageScroll() {
+      if (sidePanel.open || palette.open) return;
+      document.documentElement.style.overflow = "";
+      document.body.style.paddingRight = "";
+    }
+
+    function openPanel(title, ...content) {
+      panelTitle.textContent = title;
+      panelBody.replaceChildren(...content);
+      if (sidePanel.open) return;
+      lockPageScroll();
+      sidePanel.showModal();
+    }
+
+    // Loads something into the panel, with a loading message, a time limit and a
+    // way to try again. Closing the panel cancels it.
+    async function loadIntoPanel({ subject, load, show }) {
+      const controller = new AbortController();
+      panelController = controller;
+      const timer = setTimeout(() => {
+        controller.abort(new DOMException("The request took too long", "TimeoutError"));
+      }, REQUEST_TIMEOUT_MS);
+
+      const loadingText = createElement("p", "", `Loading ${subject.toLowerCase()}...`);
+      loadingText.setAttribute("role", "status");
+      panelBody.replaceChildren(loadingText);
+
+      let data;
+      try {
+        data = await load(controller.signal);
+      } catch (error) {
+        // If the panel was closed, the request was cancelled on purpose.
+        if (controller !== panelController) return;
+        console.error(`${subject} could not be loaded:`, error);
+        showPanelError(`${subject} could not be loaded. ${describeError(error)}`, () =>
+          loadIntoPanel({ subject, load, show })
+        );
+        return;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (controller === panelController) show(data);
+    }
+
+    function showPanelError(text, retry) {
+      const message = createElement("p", "", text);
+      message.setAttribute("role", "alert");
+
+      const button = createElement("button", "button", "Try again");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        panelCloseButton.focus(); // This button is about to be removed
+        retry();
+      });
+      panelBody.replaceChildren(message, button);
+    }
+
+    // ---------- One person's activity ----------
+    function openActivity(user) {
+      openPanel(user.name);
+
+      const cached = activityCache.get(user.id);
+      if (cached) {
+        showActivity(cached);
+        return;
+      }
+      loadIntoPanel({
+        subject: "Activity",
+        load: (signal) => fetchActivity(user, signal),
+        show: showActivity
+      });
+    }
+
+    // Both requests run at the same time, so the wait is only the slower one.
+    async function fetchActivity(user, signal) {
+      const [todos, posts] = await Promise.all([
+        fetchList(`${API_URL}/${user.id}/todos`, signal),
+        fetchList(`${API_URL}/${user.id}/posts`, signal)
+      ]);
+      activityCache.set(user.id, { todos, posts });
+      return { todos, posts };
+    }
+
+    function showActivity({ todos, posts }) {
+      panelBody.replaceChildren(createTaskSection(todos), createPostSection(posts));
+    }
+
+    function createTaskSection(todos) {
+      const unfinished = todos.filter((todo) => !todo.completed);
+      const doneCount = todos.length - unfinished.length;
+      const summary = `${doneCount} of ${todos.length} tasks done`;
+
+      const progress = createElement("progress");
+      progress.max = Math.max(todos.length, 1);
+      progress.value = doneCount;
+      progress.setAttribute("aria-label", summary);
+
+      const section = createElement("section");
+      section.append(createElement("h3", "", "Tasks"), createElement("p", "", summary), progress);
+
+      if (unfinished.length > 0) {
+        const list = createElement("ul");
+        list.lang = "la"; // The sample text is Latin
+        list.append(...unfinished.map((todo) => createElement("li", "", todo.title)));
+
+        const details = createElement("details");
+        details.append(createElement("summary", "", `${unfinished.length} still to do`), list);
+        section.append(details);
+      }
+      return section;
+    }
+
+    function createPostSection(posts) {
+      const section = createElement("section");
+      section.append(
+        createElement("h3", "", "Posts"),
+        createElement("p", "", `${posts.length} posts. Select one to read it.`)
+      );
+
+      for (const post of posts) {
+        const details = createElement("details");
+        details.lang = "la";
+        details.append(createElement("summary", "", post.title), createElement("p", "", post.body));
+        section.append(details);
+      }
+      return section;
+    }
+
+    // ---------- Task progress chart ----------
+    function openTaskChart() {
+      openPanel("Task progress");
+      if (allTodos !== null) {
+        showTaskChart();
+        return;
+      }
+      loadIntoPanel({
+        subject: "Task progress",
+        load: async (signal) => {
+          allTodos = await fetchList(TODOS_URL, signal);
+        },
+        show: showTaskChart
+      });
+    }
+
+    function showTaskChart() {
+      const people = currentMatches.length > 0 ? currentMatches : allUsers;
+      const rows = people
+        .map((user) => {
+          const todos = allTodos.filter((todo) => todo.userId === user.id);
+          const doneCount = todos.filter((todo) => todo.completed).length;
+          return { user, doneCount, total: todos.length, share: doneCount / Math.max(todos.length, 1) };
+        })
+        .sort((a, b) => b.share - a.share);
+
+      const table = createElement("table", "chart-table");
+      for (const { user, doneCount, total, share } of rows) {
+        const name = createElement("th", "", user.name);
+        name.scope = "row";
+
+        const bar = createElement("div", "bar");
+        bar.style.setProperty("--share", share);
+        const track = createElement("div", "bar-track");
+        track.append(bar);
+        const barCell = createElement("td", "bar-cell");
+        barCell.append(track);
+
+        const row = createElement("tr");
+        row.append(name, barCell, createElement("td", "value-cell", `${doneCount} of ${total}`));
+        table.append(row);
+      }
+
+      const doneSum = rows.reduce((sum, row) => sum + row.doneCount, 0);
+      const totalSum = rows.reduce((sum, row) => sum + row.total, 0);
+      const percent = Math.round((doneSum / Math.max(totalSum, 1)) * 100);
+      const who = people.length === allUsers.length ? "Everyone together" : `The ${people.length} in your results`;
+      panelBody.replaceChildren(
+        createElement("p", "", `${who}: ${doneSum} of ${totalSum} tasks done (${percent}%).`),
+        table
+      );
+    }
+
+    // ---------- Comparing two people ----------
+    // The haversine formula: the shortest distance over the Earth's surface
+    // between two points given as latitude and longitude.
+    function getDistanceKm(from, to) {
+      const toRadians = (degrees) => (Number(degrees) * Math.PI) / 180;
+      const latitudeChange = toRadians(to.lat) - toRadians(from.lat);
+      const longitudeChange = toRadians(to.lng) - toRadians(from.lng);
+      const a = Math.sin(latitudeChange / 2) ** 2 +
+        Math.cos(toRadians(from.lat)) * Math.cos(toRadians(to.lat)) * Math.sin(longitudeChange / 2) ** 2;
+      return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    function createPersonSelect(labelText, people, selected) {
+      const select = createElement("select");
+      select.append(...people.map((user) => new Option(user.name, user.id, false, user === selected)));
+      const label = createElement("label", "", labelText);
+      label.append(select);
+      return { label, select };
+    }
+
+    function createCompareTable(first, second) {
+      const table = createElement("table", "compare-table");
+      const heading = createElement("tr");
+      heading.append(createElement("td"));
+      for (const user of [first, second]) {
+        const cell = createElement("th", "", user.name);
+        cell.scope = "col";
+        heading.append(cell);
+      }
+      table.append(heading);
+
+      const fields = [
+        ["Company", (user) => user.company.name],
+        ["Email", (user) => user.email],
+        ["Phone", (user) => user.phone],
+        ["Website", (user) => user.website],
+        ["City", (user) => user.address.city]
+      ];
+      for (const [label, read] of fields) {
+        const name = createElement("th", "", label);
+        name.scope = "row";
+        const row = createElement("tr");
+        row.append(name, createElement("td", "", read(first)), createElement("td", "", read(second)));
+        table.append(row);
+      }
+      return table;
+    }
+
+    function openCompare() {
+      const people = sortUsers(allUsers, "name-asc");
+      const [first, second] = currentMatches.length >= 2 ? currentMatches : people;
+      const firstField = createPersonSelect("First person", people, first);
+      const secondField = createPersonSelect("Second person", people, second);
+      const fields = createElement("div", "compare-fields");
+      fields.append(firstField.label, secondField.label);
+      const result = createElement("div");
+
+      const update = () => {
+        // Each list blocks whoever is chosen in the other one.
+        for (const option of firstField.select.options) option.disabled = option.value === secondField.select.value;
+        for (const option of secondField.select.options) option.disabled = option.value === firstField.select.value;
+
+        const findChosen = (select) => people.find((user) => String(user.id) === select.value);
+        const one = findChosen(firstField.select);
+        const two = findChosen(secondField.select);
+        const km = getDistanceKm(one.address.geo, two.address.geo);
+        const format = (number) => Math.round(number).toLocaleString();
+        const distance = createElement("p", "", `They are ${format(km / KM_PER_MILE)} miles (${format(km)} km) apart.`);
+        distance.setAttribute("role", "status");
+        result.replaceChildren(createCompareTable(one, two), distance);
+      };
+      firstField.select.addEventListener("change", update);
+      secondField.select.addEventListener("change", update);
+      update();
+
+      openPanel("Compare two people", fields, result);
+    }
+
+    // ---------- Tools menu ----------
+    function getCommands() {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      const themeCommand = { label: isDark ? "Switch to light mode" : "Switch to dark mode", run: toggleTheme };
+      if (allUsers === null || allUsers.length === 0) return [themeCommand];
+
+      const exportCommands = [
+        { label: "Export results as a spreadsheet (CSV)", run: exportCsv },
+        { label: "Export results as contacts (vCard)", run: exportContacts }
+      ];
+      const sortCommands = [...sortSelect.options].map((option) => ({
+        label: `Sort by ${option.text}`,
+        run: () => {
+          sortSelect.value = option.value;
+          handleSearchChange();
+        }
+      }));
+
+      return [
+        { label: isMapVisible ? "Hide map" : "Show people on a map", run: toggleMap },
+        { label: "Chart task progress", run: openTaskChart },
+        ...(allUsers.length >= 2 ? [{ label: "Compare two people", run: openCompare }] : []),
+        ...(currentMatches.length > 0 ? exportCommands : []),
+        { label: "Search by company", run: () => setSearch("company:") },
+        { label: "Search by city", run: () => setSearch("city:") },
+        { label: favoritesOnly ? "Show everyone" : "Show favorites only", run: () => setFavoritesOnly(!favoritesOnly) },
+        { label: "Copy link to this search", run: copySearchLink },
+        ...sortCommands,
+        themeCommand,
+        ...sortUsers(allUsers, "name-asc").map((user) => ({
+          label: `View activity for ${user.name}`,
+          run: () => openActivity(user)
+        }))
+      ];
+    }
+
+    // Fuzzy matching: every letter typed must appear in order, but others may
+    // sit between them, so "exv" finds "Export results as contacts (vCard)".
+    // Letters in a row and at the start of words score higher. -1 is no match.
+    function getFuzzyScore(typed, label) {
+      const text = label.toLowerCase();
+      let score = text.includes(typed) ? 20 : 0;
+      let previous = -1;
+
+      for (const letter of typed) {
+        const found = text.indexOf(letter, previous + 1);
+        if (found === -1) return -1;
+        if (found === previous + 1) score += 3;
+        if (found === 0 || /[\s(]/.test(text[found - 1])) score += 2;
+        previous = found;
+      }
+      return score;
+    }
+
+    function openPalette() {
+      paletteInput.value = "";
+      renderPalette();
+      lockPageScroll();
+      palette.showModal();
+      paletteInput.focus();
+    }
+
+    function renderPalette() {
+      const typed = paletteInput.value.trim().toLowerCase();
+      paletteCommands = getCommands()
+        .map((command) => ({ ...command, score: getFuzzyScore(typed, command.label) }))
+        .filter((command) => command.score !== -1)
+        .sort((a, b) => b.score - a.score);
+
+      paletteList.replaceChildren(...paletteCommands.map((command, index) => {
+        const option = createElement("li", "", command.label);
+        option.id = `palette-option-${index}`;
+        option.setAttribute("role", "option");
+        option.addEventListener("pointermove", () => highlightCommand(index));
+        option.addEventListener("click", () => runCommand(index));
+        return option;
+      }));
+
+      paletteEmpty.hidden = paletteCommands.length > 0;
+      highlightCommand(0);
+    }
+
+    function highlightCommand(index) {
+      paletteIndex = index;
+      [...paletteList.children].forEach((option, position) => {
+        option.setAttribute("aria-selected", String(position === index));
+      });
+
+      const option = paletteList.children[index];
+      if (option) {
+        paletteInput.setAttribute("aria-activedescendant", option.id);
+        option.scrollIntoView({ block: "nearest" });
+      } else {
+        paletteInput.removeAttribute("aria-activedescendant");
+      }
+    }
+
+    function runCommand(index) {
+      const command = paletteCommands[index];
+      if (!command) return;
+      palette.close(); // First, so focus is back on the page before the tool runs
+      command.run();
+    }
+
+    function handlePaletteKey(event) {
+      const count = paletteCommands.length;
+      if (event.isComposing || count === 0) return;
+
+      if (event.key === "ArrowDown") {
+        highlightCommand((paletteIndex + 1) % count);
+      } else if (event.key === "ArrowUp") {
+        highlightCommand((paletteIndex - 1 + count) % count);
+      } else if (event.key === "Enter") {
+        runCommand(paletteIndex);
+      } else {
+        return;
+      }
+      event.preventDefault();
+    }
+
+    // ---------- Showing each state of the page ----------
+    // view is "loading", "results", "empty" or "error"
+    function showView(view) {
+      userList.hidden = view === "empty" || view === "error";
+      userList.setAttribute("aria-busy", String(view === "loading"));
+      emptyMessage.hidden = view !== "empty";
+      errorMessage.hidden = view !== "error";
+      toolbar.hidden = view === "error";
+      toolbarActions.hidden = view === "loading";
+      savedNotice.hidden = !isSavedCopy || view === "loading" || view === "error";
+      mapSection.hidden = !isMapVisible || view === "loading" || view === "error";
+    }
+
+    function showLoading() {
+      resultCount.textContent = "Loading users...";
+      userList.replaceChildren(
+        ...Array.from({ length: SKELETON_COUNT }, createSkeletonCard)
+      );
+      showView("loading");
+    }
+
+    function showError(error) {
+      resultCount.textContent = "";
+      // Only write a changed message, so a repeated failure is not announced again.
+      const description = describeError(error);
+      if (errorText.textContent !== description) errorText.textContent = description;
+
+      const saved = readSavedUsers();
+      savedText.hidden = saved === null;
+      showSavedButton.hidden = saved === null;
+      if (saved !== null) {
+        savedText.textContent = `You can still search a copy saved on ${formatSavedTime(saved.savedAt)}.`;
+      }
+      showView("error");
+    }
+
+    function showEmpty(query) {
+      const text = searchInput.value.trim();
+      emptyClearButton.hidden = allUsers.length === 0;
+      if (allUsers.length === 0) {
+        emptyTitle.textContent = "The directory is empty";
+        emptyText.textContent = "The server has no users right now. Reload the page to check again.";
+      } else if (favoritesOnly && text === "") {
+        emptyTitle.textContent = "No favorites yet";
+        emptyText.textContent = "Select the star on a card to add someone here.";
+        emptyClearButton.textContent = "Show everyone";
+      } else {
+        emptyTitle.textContent = `No ${favoritesOnly ? "favorites" : "users"} match “${text}”`;
+        emptyText.textContent = "Check the spelling, or search for just part of a name or email.";
+        emptyClearButton.textContent = "Clear search";
+      }
+
+      // Suggestions are names from the whole directory, so they only suit a plain search.
+      renderSuggestions(favoritesOnly || query.isAdvanced ? "" : query.text);
+      showView("empty");
+    }
+
+    // Clears the list and rebuilds it with only the users who match.
+    function renderUsers({ animateTabs = false } = {}) {
+      const hasText = searchInput.value !== "";
+      clearButton.hidden = !hasText;
+      shortcutHint.hidden = hasText;
+
+      // Someone can type before the users arrive. Their search is applied on load.
+      if (allUsers === null) return;
+
+      const query = parseQuery(getSearchTerm());
+      currentMatches = sortUsers(findMatches(query), sortSelect.value);
+
+      const oldPositions = measureCards();
+      const focusedCard = document.activeElement?.closest(".card") ?? null;
+      const focusedIndex = getCards().indexOf(focusedCard);
+
+      resultCount.textContent = `Showing ${currentMatches.length} of ${allUsers.length} users`;
+      userList.classList.toggle("just-loaded", animateTabs);
+      userList.replaceChildren(
+        ...currentMatches.map((user, index) => createUserCard(user, query, index))
+      );
+
+      if (currentMatches.length === 0) {
+        showEmpty(query);
+      } else {
+        showView("results");
+      }
+      renderMap();
+
+      if (focusedCard) restoreCardFocus(focusedCard.dataset.userId, focusedIndex);
+      if (!animateTabs) animateCards(oldPositions);
+    }
+
+    // ---------- Theme ----------
+    function updateThemeButton() {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      themeButton.textContent = isDark ? "Light mode" : "Dark mode";
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      updateThemeButton();
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.dataset.theme === "dark";
+      const newTheme = isDark ? "light" : "dark";
+      applyTheme(newTheme);
+
+      try {
+        localStorage.setItem(THEME_KEY, newTheme);
+      } catch (error) {
+        // Storage is blocked. The theme still changes, but only for this visit.
+      }
+    }
+
+    // ---------- Events ----------
+    function handleSearchChange() {
+      renderUsers();
+      scheduleUrlUpdate();
+    }
+
+    function setSearch(text) {
+      searchInput.value = text;
+      handleSearchChange();
+      searchInput.focus();
+    }
+
+    function clearSearch() {
+      setSearch("");
+    }
+
+    // "input" fires on every change: typing, pasting, cutting and dictation.
+    searchInput.addEventListener("input", handleSearchChange);
+    sortSelect.addEventListener("change", handleSearchChange);
+    copyLinkButton.addEventListener("click", copySearchLink);
+
+    // Fires when someone edits the address or opens another link to this page.
+    window.addEventListener("hashchange", () => {
+      clearTimeout(urlTimer);
+      readSearchFromUrl();
+      renderUsers();
+    });
+
+    clearButton.addEventListener("click", clearSearch);
+    emptyClearButton.addEventListener("click", () => {
+      if (searchInput.value.trim() === "") setFavoritesOnly(false);
+      clearSearch();
+    });
+    favoritesButton.addEventListener("click", () => setFavoritesOnly(!favoritesOnly));
+    hideMapButton.addEventListener("click", () => {
+      toggleMap();
+      toolsButton.focus();
+    });
+
+    toolsButton.addEventListener("click", openPalette);
+    paletteInput.addEventListener("input", renderPalette);
+    paletteInput.addEventListener("keydown", handlePaletteKey);
+    palette.addEventListener("click", (event) => {
+      if (event.target === palette) palette.close(); // The backdrop
+    });
+
+    palette.addEventListener("close", unlockPageScroll);
+
+    // Fires in every other open tab when one tab saves something, which keeps
+    // favorites and the theme the same everywhere.
+    window.addEventListener("storage", (event) => {
+      if (event.key === FAVORITES_KEY || event.key === null) {
+        favoriteIds = readFavorites();
+        renderUsers();
+      }
+      if (event.key === THEME_KEY && ["light", "dark"].includes(event.newValue)) {
+        applyTheme(event.newValue);
+      }
+    });
+    themeButton.addEventListener("click", toggleTheme);
+
+    function reloadUsers() {
+      loadUsers();
+      searchInput.focus();
+    }
+
+    retryButton.addEventListener("click", reloadUsers);
+    loadLatestButton.addEventListener("click", reloadUsers);
+    showSavedButton.addEventListener("click", showSavedUsers);
+
+    // Fetch fresh users by itself as soon as the connection comes back.
+    window.addEventListener("online", () => {
+      if (isSavedCopy || !errorMessage.hidden) loadUsers();
+    });
+
+    panelCloseButton.addEventListener("click", () => sidePanel.close());
+    sidePanel.addEventListener("click", (event) => {
+      if (event.target === sidePanel) sidePanel.close(); // The backdrop
+    });
+
+    // Runs however the panel is closed: the button, the backdrop or Escape.
+    sidePanel.addEventListener("close", () => {
+      unlockPageScroll();
+      if (sidePanel.open) return; // Already opened again for someone else
+
+      const controller = panelController;
+      panelController = null;
+      controller?.abort();
+    });
+
+    // Ctrl+K (or Command+K) opens the tools menu. / jumps to the search box and
+    // Escape clears it. The down arrow moves from the search box to the cards.
+    document.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+
+      const isCommand = (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey;
+      if (isCommand && event.key.toLowerCase() === "k") {
+        event.preventDefault(); // Browsers use Ctrl+K for their own search bar
+        if (palette.open) {
+          palette.close();
+        } else if (!sidePanel.open) {
+          openPalette();
+        }
+        return;
+      }
+
+      if (sidePanel.open || palette.open) return;
+
+      // Leave shortcuts such as Alt+Left (Back) and Ctrl+Home to the browser.
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      if (event.target.classList?.contains("card")) {
+        handleCardKey(event);
+        if (event.defaultPrevented) return;
+      }
+
+      if (event.key === "ArrowDown" && event.target === searchInput) {
+        const [firstCard] = getCards();
+        if (firstCard) {
+          event.preventDefault();
+          firstCard.focus();
+        }
+        return;
+      }
+
+      if (event.key === "Escape" && event.target === searchInput) {
+        event.preventDefault();
+        clearSearch();
+        return;
+      }
+
+      const isTyping = event.target.closest?.("input, select, textarea");
+      if (event.key === "/" && !isTyping) {
+        event.preventDefault();
+        searchInput.focus();
+      }
+    });
+
+    // ---------- Start ----------
+    updateThemeButton();
+    readSearchFromUrl();
+    loadUsers();
+  </script>
+</body>
+</html>
